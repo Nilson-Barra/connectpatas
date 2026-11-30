@@ -40,3 +40,10 @@ services:
       # Chave do Groq (começa com gsk_).
       - key: AGENTE_CHAVE_API
         sync: false
+      # E-mails pelo Brevo (avisos da adoção e "esqueci minha senha").
+      # Chave em brevo.com > SMTP & API > API Keys (começa com xkeysib-).
+      - key: EMAIL_CHAVE_API
+        sync: false
+      # E-mail confirmado como remetente no Brevo.
+      - key: EMAIL_REMETENTE
+        sync: false

@@ -15,7 +15,7 @@ on:
     branches: [main]
   # Toda segunda às 6h (Brasília). Vulnerabilidade nova aparece em dependência
   # sem ninguém mexer no código; sem esta varredura ela só seria vista no
-  # próximo pull request.
+  # próximo pull request. É também quando roda o ZAP completo (job 5).
   schedule:
     - cron: '0 9 * * 1'
   workflow_dispatch:
@@ -262,6 +262,99 @@ jobs:
           allow_issue_writing: false
           fail_action: true
           artifact_name: zap-api
+
+      - name: Logs dos servidores, se algo falhou
+        if: failure()
+        run: |
+          echo '--- API ---'; tail -50 api.log || true
+          echo '--- preview ---'; tail -50 preview.log || true
+
+  # ---------------------------------------------------- 5. ZAP completo (semanal)
+  # O DAST de cada PR usa a varredura rápida (baseline), que só observa as
+  # respostas. Esta é a completa: o ZAP ataca de verdade (injeção de SQL, XSS,
+  # caminhos escondidos...). Leva bem mais tempo, por isso roda só toda segunda
+  # de manhã, junto com a varredura de dependências, ou quando alguém dispara à
+  # mão na aba Actions (Run workflow).
+  #
+  # Não entra no Portão: não barra merge. O que ela achar vira uma issue no
+  # GitHub, atualizada a cada semana, e o relatório fica guardado na rodada.
+  zap-completo:
+    name: ZAP completo (semanal)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: testes
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      issues: write # para o ZAP abrir e atualizar a issue com os achados
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: connectpatas
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/connectpatas
+      SESSION_SECRET: segredo-de-ci-sem-valor-real-0123456789abcdef
+      PORT: '3001'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Preparar banco com a massa de demonstração
+        working-directory: backend
+        run: |
+          npm ci
+          npm run db:migrate
+          npm run db:seed
+
+      - name: Subir a API
+        working-directory: backend
+        run: |
+          nohup npm start > ../api.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:3001/api/saude && break; sleep 1; done
+
+      - name: Subir as telas (build de produção)
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+          nohup npx vite preview --port 4173 > ../preview.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:4173/ > /dev/null && break; sleep 1; done
+
+      # -m 10: o spider explora o site por até 10 minutos antes do ataque.
+      - name: ZAP completo — telas
+        uses: zaproxy/action-full-scan@v0.13.0
+        with:
+          target: http://localhost:4173
+          rules_file_name: .zap/regras.tsv
+          cmd_options: -I -m 10
+          allow_issue_writing: true
+          issue_title: 'ZAP completo — telas (varredura semanal)'
+          fail_action: false
+          artifact_name: zap-completo-telas
+
+      - name: ZAP completo — API
+        uses: zaproxy/action-full-scan@v0.13.0
+        with:
+          target: http://localhost:3001/api/publico/animais
+          rules_file_name: .zap/regras.tsv
+          cmd_options: -I -m 10
+          allow_issue_writing: true
+          issue_title: 'ZAP completo — API (varredura semanal)'
+          fail_action: false
+          artifact_name: zap-completo-api
 
       - name: Logs dos servidores, se algo falhou
         if: failure()

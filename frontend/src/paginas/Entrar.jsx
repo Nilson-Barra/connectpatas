@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useSessao } from '../sessao';
-import { Erro, destinoSeguro } from '../componentes';
+import { Erro, Sucesso, destinoSeguro } from '../componentes';
 
 export default function Entrar() {
   const sessao = useSessao();
@@ -20,8 +20,8 @@ export default function Entrar() {
     try {
       const usuario = await sessao.entrar(email, senha);
       // Cada perfil cai onde tem trabalho para fazer.
-      // Quem veio de uma ficha de animal volta para ela.
-      if (voltar && usuario.tipoUsuario === 'adotante') { navegar(voltar); return; }
+      // Quem chegou por um link (de um e-mail, por exemplo) volta para ele.
+      if (voltar) { navegar(voltar); return; }
       navegar(usuario.tipoUsuario === 'adotante' ? '/minhas-solicitacoes'
         : usuario.tipoUsuario === 'responsavel_ong' ? '/painel' : '/solicitacoes');
     } catch (erroApi) {
@@ -67,8 +67,14 @@ export default function Entrar() {
           <label htmlFor="pw">Senha</label>
           <input id="pw" type="password" autoComplete="current-password" required
                  value={senha} onChange={(e) => setSenha(e.target.value)} />
+          <Link to="/esqueci-senha" style={{ alignSelf: 'flex-start', fontSize: 13 }}>
+            Esqueci minha senha
+          </Link>
         </div>
 
+        {busca.get('senha') === 'trocada' && !erro && (
+          <Sucesso>Senha trocada. Entre com a senha nova.</Sucesso>
+        )}
         <Erro>{erro}</Erro>
 
         <button className="btn pri wide" type="submit" disabled={entrando}>
