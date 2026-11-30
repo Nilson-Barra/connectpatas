@@ -429,3 +429,26 @@ rodam em portas diferentes. Confirme `ORIGEM_FRONTEND` no `.env` e use
 
 **Recomeçar do zero** — `npm run db:reset` desfaz as migrations, recria tudo
 e recarrega a massa de demonstração.
+
+## Documentação do projeto
+
+- [docs/RELATORIO.md](docs/RELATORIO.md) — histórico do desenvolvimento,
+  refinamento do assistente com IA, falhas e correções, e testes.
+- [docs/requisitos.md](docs/requisitos.md) — requisitos do Documento Técnico e
+  a situação de cada um.
+- [docs/extensao.md](docs/extensao.md) — onde o sistema se aplica e o plano de
+  extensão.
+- [TODO.md](TODO.md) — o que ainda falta.
+- [docs/seguranca/triagem.md](docs/seguranca/triagem.md) — achados de
+  segurança que não viraram correção, com a justificativa.
+
+## Licença
+
+- **Código:** Apache 2.0 ([LICENSE](LICENSE)). Pode ser usado, modificado e
+  distribuído, inclusive por outras ONGs, mantendo o aviso de autoria e a
+  licença.
+- **Documentação** (README, pasta `docs` e `TODO.md`): CC0 1.0
+  ([LICENSE-DOCS](LICENSE-DOCS)), sem nenhuma restrição.
+- **Fotos dos animais de demonstração** (`backend/src/seeders/fotos`): não
+  entram em nenhuma das duas. Elas são do Pexels e seguem a licença do Pexels.
+  Os créditos estão em `backend/src/seeders/fotos/CREDITOS.md`.
