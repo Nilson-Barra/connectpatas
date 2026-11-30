@@ -1,10 +1,13 @@
 const { Router } = require('express');
 const envolver = require('../../comum/async');
 const { autenticado } = require('../../middlewares/autenticacao');
-const { autenticar, comPerfil, paraSessao, cadastrarAdotante } = require('./servico');
+const {
+  autenticar, comPerfil, paraSessao, cadastrarAdotante, pedirTrocaDeSenha, redefinirSenha,
+} = require('./servico');
 const { erro, ErroDeAplicacao } = require('../../comum/erros');
 const {
   bloqueado, registrarFalha, limparFalhas, cadastroBloqueado, registrarCadastro,
+  freioEsqueciIp, freioEsqueciEmail, freioRedefinir,
 } = require('../../middlewares/protecao');
 
 const rotas = Router();
@@ -51,6 +54,50 @@ rotas.post('/cadastro', envolver(async (req, res) => {
   await new Promise((ok, falha) => req.session.regenerate((e) => (e ? falha(e) : ok())));
   req.session.usuario = paraSessao(usuario);
   res.status(201).json({ usuario: req.session.usuario });
+}));
+
+// ---- esqueci minha senha
+//
+// A resposta é sempre a mesma, exista a conta ou não, e sai antes de o
+// trabalho terminar: assim nem o texto nem o tempo de resposta contam a
+// ninguém quais e-mails têm conta no ConnectPatas.
+const RESPOSTA_ESQUECI = 'Se houver uma conta com este e-mail, enviamos um link para trocar a senha. Confira a caixa de entrada e o spam.';
+
+const muitasTentativas = (res, espera) => {
+  res.set('Retry-After', String(espera));
+  return new ErroDeAplicacao(429, 'Muitas tentativas. Tente de novo em alguns minutos.');
+};
+
+rotas.post('/esqueci-senha', envolver(async (req, res) => {
+  const endereco = String((req.body || {}).email || '').trim().toLowerCase();
+  if (!endereco) throw erro.requisicao('Informe o seu e-mail.');
+
+  const espera = freioEsqueciIp.espera(req.ip);
+  if (espera) throw muitasTentativas(res, espera);
+  freioEsqueciIp.registrar(req.ip);
+
+  // Passou do limite deste e-mail: responde igual e não manda nada. Dizer
+  // "muitas tentativas" aqui contaria que o e-mail já foi pedido antes.
+  if (!freioEsqueciEmail.espera(endereco)) {
+    freioEsqueciEmail.registrar(endereco);
+    pedirTrocaDeSenha(endereco).catch((e) => console.error(`[senha] ${e.message}`));
+  }
+  res.json({ mensagem: RESPOSTA_ESQUECI });
+}));
+
+rotas.post('/redefinir-senha', envolver(async (req, res) => {
+  const espera = freioRedefinir.espera(req.ip);
+  if (espera) throw muitasTentativas(res, espera);
+
+  const { codigo, senha } = req.body || {};
+  try {
+    await redefinirSenha(codigo, senha);
+  } catch (e) {
+    // Só link errado conta para o freio; errar a regra da senha nova não.
+    if (e.status === 400 && !e.detalhes) freioRedefinir.registrar(req.ip);
+    throw e;
+  }
+  res.json({ mensagem: 'Senha trocada. Entre com a senha nova.' });
 }));
 
 rotas.post('/logout', envolver(async (req, res) => {

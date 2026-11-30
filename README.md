@@ -22,15 +22,16 @@ divergirem, o documento manda: ajuste o código, não a documentação.
 - Mensagens entre adotante e ONG dentro da solicitação (UC08).
 - Painel do responsável com o resumo de animais e de solicitações (UC09).
 - Massa de dados de demonstração.
-- 29 testes automatizados cobrindo autenticação, autorização por perfil, as
+- 100 testes automatizados cobrindo autenticação, autorização por perfil, as
   regras de cadastro e o processo de adoção inteiro.
 
 - Frontend em React cobrindo as telas do catálogo, ficha do animal,
   solicitação, acompanhamento do adotante, fila da ONG, cadastro de animais e
   painel do responsável.
 
-Ainda não implementado: o assistente de cuidados (UC11 a UC13) e o cadastro
-de contas pela tela — hoje as contas vêm da massa de demonstração.
+Também prontos: assistente de cuidados com IA, fotos dos animais, criar conta
+pela tela, recuperar senha pelo e-mail e avisos por e-mail do processo de
+adoção (cada um tem a sua seção abaixo).
 
 ## Requisitos
 
@@ -97,7 +98,7 @@ cd backend
 npm test
 ```
 
-São 16 testes. Eles usam o `DATABASE_URL_TEST`, e antes de começar apagam e
+São 100 testes. Eles usam o `DATABASE_URL_TEST`, e antes de começar apagam e
 recriam as tabelas desse banco — por isso ele precisa ser separado. O banco de
 desenvolvimento não é tocado.
 
@@ -159,6 +160,11 @@ Dependabot) e DAST (teste de fumaça e OWASP ZAP). O check "Portão" só fica
 verde com os quatro estágios aprovados — configure-o como obrigatório em
 Settings → Branches → proteção da `main`.
 
+Toda segunda de manhã (ou quando alguém clica em Run workflow na aba
+Actions) roda também o ZAP completo, que ataca o sistema de verdade em vez de
+só observar as respostas. Ele não barra merge: o que encontrar vira uma issue
+no GitHub, atualizada a cada semana.
+
 Achado que não vira correção precisa de justificativa em
 `docs/seguranca/triagem.md`.
 
@@ -211,6 +217,34 @@ Pela tela só se cria conta de adotante: qualquer perfil enviado no formulário 
 ignorado. As contas da equipe da ONG continuam sendo criadas pela ONG. Para
 frear robôs, cada endereço de internet cria no máximo 5 contas por hora.
 
+## Esqueci minha senha
+
+Na tela de entrar tem o link "Esqueci minha senha". A pessoa digita o e-mail e
+recebe um link para escolher a senha nova.
+
+- O link vale por 1 hora e uma vez só. Pedir um link novo invalida o anterior.
+- No banco (tabela `token_senha`) fica só o hash do código do link, nunca o
+  código.
+- A tela responde sempre a mesma coisa, exista a conta ou não, para ninguém
+  usar o formulário para descobrir quais e-mails têm conta.
+- Ao trocar a senha, todos os aparelhos conectados àquela conta saem, e o dono
+  recebe um e-mail avisando da troca.
+- Freios: 5 pedidos a cada 15 minutos por endereço de internet e 3 links por
+  hora para o mesmo e-mail.
+
+## Avisos por e-mail
+
+- A ONG recebe um e-mail quando chega um pedido de adoção novo.
+- O adotante recebe um e-mail quando o pedido muda de etapa (em análise,
+  aprovado, concluído ou recusado, com o motivo que a ONG escreveu). Quem
+  estava na fila de um animal adotado por outra pessoa também fica sabendo.
+
+Os e-mails saem pela API do Brevo, e não por SMTP, porque o plano gratuito do
+Render bloqueia SMTP. Para ligar, configure `EMAIL_CHAVE_API` e
+`EMAIL_REMETENTE` (veja o `backend/.env.example`). Sem eles o sistema funciona
+igual e só escreve no log o e-mail que teria mandado. Se o Brevo falhar, o
+pedido de adoção ou a troca de senha continuam valendo.
+
 ## Fotos dos animais
 
 A equipe da ONG envia a foto na tela de cadastro e edição do animal: JPG, PNG
@@ -234,8 +268,9 @@ A configuração está em `render.yaml`. Para publicar pela primeira vez:
 
 1. No Render, entre com a conta do GitHub e escolha New → Blueprint.
 2. Escolha este repositório. O Render lê o `render.yaml` sozinho.
-3. Preencha `DATABASE_URL` (connection string do Neon) e `AGENTE_CHAVE_API`
-   (chave do Groq). O `SESSION_SECRET` o Render gera sozinho.
+3. Preencha `DATABASE_URL` (connection string do Neon), `AGENTE_CHAVE_API`
+   (chave do Groq), `EMAIL_CHAVE_API` (chave do Brevo) e `EMAIL_REMETENTE` (o
+   e-mail confirmado no Brevo). O `SESSION_SECRET` o Render gera sozinho.
 4. Clique em Apply e espere o primeiro build.
 
 Depois disso, todo merge na `main` publica a versão nova sozinho, e as
@@ -271,6 +306,10 @@ Autenticação:
 - `POST /api/auth/login` — corpo `{ email, senha }`.
 - `POST /api/auth/logout`
 - `GET /api/auth/eu` — quem está logado.
+- `POST /api/auth/esqueci-senha` — corpo `{ email }`. Manda o link de troca
+  de senha; responde sempre a mesma coisa, exista a conta ou não.
+- `POST /api/auth/redefinir-senha` — corpo `{ codigo, senha }`, com o código
+  que veio no link.
 
 Área da ONG (responsável e voluntário):
 

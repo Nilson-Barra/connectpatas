@@ -787,3 +787,270 @@ describe('proteções vindas da esteira de segurança (SAST, DAST)', () => {
     expect(r.status).toBe(200);
   });
 });
+
+// ---------------------------------------------------------------- e-mails
+const caixa = require('../src/comum/email');
+const { TokenSenha } = require('../src/models');
+
+// Alguns avisos saem sem a rota esperar (para o tempo de resposta não
+// entregar nada); o teste espera eles chegarem à caixa.
+const esperarEmail = async (filtro, ms = 3000) => {
+  const fim = Date.now() + ms;
+  for (;;) {
+    const achado = caixa.caixaDeTeste.find(filtro);
+    if (achado) return achado;
+    if (Date.now() > fim) return null;
+    await new Promise((ok) => setTimeout(ok, 25));
+  }
+};
+
+describe('avisos por e-mail do processo de adoção', () => {
+  beforeEach(() => caixa.limparCaixa());
+
+  // Pega um animal disponível que nenhum outro teste usa.
+  const disponivel = async (pular = []) => {
+    const r = await request(app).get('/api/publico/animais?porPagina=50');
+    const a = r.body.animais.find((x) => !['Rex', 'Luna', ...pular].includes(x.nome));
+    expect(a).toBeTruthy();
+    return a;
+  };
+
+  it('avisa a ONG quando chega um pedido novo', async () => {
+    const animal = await disponivel();
+    const carlos = await entrar('carlos@exemplo.com');
+    const r = await carlos.post(`/api/animais/${animal.id}/solicitacoes`).send({});
+    expect(r.status).toBe(201);
+
+    const msg = caixa.caixaDeTeste.find((m) => m.para === 'leticia@amigosdepatas.org');
+    expect(msg).toBeTruthy();
+    expect(msg.assunto).toContain(animal.nome);
+    expect(msg.texto).toContain('Carlos Dias');
+    expect(msg.botao.url).toMatch(new RegExp(`/solicitacoes/${r.body.solicitacao.id}$`));
+  });
+
+  it('avisa o adotante a cada etapa, e o motivo quando recusa', async () => {
+    const leticia = await entrar('leticia@amigosdepatas.org');
+    const carlos = await entrar('carlos@exemplo.com');
+    const minhas = await carlos.get('/api/minhas-solicitacoes');
+    const aberta = minhas.body.solicitacoes.find((s) => s.status === 'Pendente');
+    caixa.limparCaixa();
+
+    await leticia.put(`/api/solicitacoes/${aberta.id}/status`).send({ status: 'Em análise' });
+    await leticia.put(`/api/solicitacoes/${aberta.id}/status`)
+      .send({ status: 'Recusada', observacoes: 'Precisamos de casa com tela.' });
+
+    const doCarlos = caixa.caixaDeTeste.filter((m) => m.para === 'carlos@exemplo.com');
+    expect(doCarlos.map((m) => m.assunto)).toEqual([
+      expect.stringMatching(/em análise$/),
+      expect.stringMatching(/recusada$/),
+    ]);
+    expect(doCarlos[1].texto).toContain('Precisamos de casa com tela.');
+  });
+
+  it('quem estava na fila fica sabendo quando o animal é adotado por outra pessoa', async () => {
+    const animal = await disponivel();
+    const ana = await entrar('ana@exemplo.com');
+    // A primeira solicitação tira o animal do catálogo, então a segunda vem
+    // direto do banco para montar a fila.
+    const daAna = await ana.post(`/api/animais/${animal.id}/solicitacoes`).send({});
+    expect(daAna.status).toBe(201);
+    const { SolicitacaoAdocao, Usuario } = require('../src/models');
+    const idRita = (await Usuario.findOne({ where: { email: 'rita@exemplo.com' } })).id;
+    await SolicitacaoAdocao.create({
+      idAnimal: animal.id, idAdotante: idRita, dataSolicitacao: new Date(), status: 'Pendente', etapa: 1,
+    });
+
+    const leticia = await entrar('leticia@amigosdepatas.org');
+    const id = daAna.body.solicitacao.id;
+    for (const status of ['Em análise', 'Aprovada', 'Concluída']) {
+      expect((await leticia.put(`/api/solicitacoes/${id}/status`).send({ status })).status).toBe(200);
+    }
+    const daRita = caixa.caixaDeTeste.find((m) => m.para === 'rita@exemplo.com');
+    expect(daRita.texto).toContain('foi adotado por outra família');
+    const final = caixa.caixaDeTeste.filter((m) => m.para === 'ana@exemplo.com').pop();
+    expect(final.assunto).toMatch(/concluída$/);
+  });
+
+  it('o HTML do e-mail não executa o que a pessoa escreveu', () => {
+    const html = caixa.montarHtml(['<script>alert(1)</script>'], { texto: 'Ver', url: 'https://x/"><b>' });
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('&lt;script&gt;');
+    expect(html).not.toContain('"><b>');
+  });
+});
+
+describe('recuperar senha pelo e-mail', () => {
+  const { zerarCadastros, zerarFreiosDeSenha } = require('../src/middlewares/protecao');
+  beforeEach(() => { caixa.limparCaixa(); zerarCadastros(); zerarFreiosDeSenha(); });
+
+  // Cada teste usa uma conta nova: trocar a senha das contas de demonstração
+  // quebraria o resto da suíte.
+  const contaNova = async () => {
+    const dados = {
+      nome: 'Paula Senha', email: `paula.${Date.now()}.${Math.random()}@exemplo.com`, senha: 'antiga123',
+    };
+    const agente = request.agent(app);
+    expect((await agente.post('/api/auth/cadastro').send(dados)).status).toBe(201);
+    return { ...dados, agente };
+  };
+  const pedirLink = async (email) => {
+    const r = await request(app).post('/api/auth/esqueci-senha').send({ email });
+    expect(r.status).toBe(200);
+    return r;
+  };
+  const codigoDoEmail = async (email) => {
+    const msg = await esperarEmail((m) => m.para === email && /Trocar a senha/.test(m.assunto));
+    expect(msg).toBeTruthy();
+    return new URL(msg.botao.url).searchParams.get('codigo');
+  };
+
+  it('manda o link e troca a senha; a antiga deixa de valer', async () => {
+    const conta = await contaNova();
+    await pedirLink(conta.email.toUpperCase());
+    const codigo = await codigoDoEmail(conta.email);
+
+    const r = await request(app).post('/api/auth/redefinir-senha').send({ codigo, senha: 'nova12345' });
+    expect(r.status).toBe(200);
+
+    const antiga = await request(app).post('/api/auth/login').send({ email: conta.email, senha: 'antiga123' });
+    expect(antiga.status).toBe(400);
+    const nova = await request(app).post('/api/auth/login').send({ email: conta.email, senha: 'nova12345' });
+    expect(nova.status).toBe(200);
+    // e o dono recebe o aviso de que a senha mudou
+    expect(await esperarEmail((m) => m.para === conta.email && /foi trocada/.test(m.assunto))).toBeTruthy();
+  });
+
+  it('dá a mesma resposta para e-mail que não tem conta, e não manda nada', async () => {
+    const conta = await contaNova();
+    const comConta = await pedirLink(conta.email);
+    const semConta = await pedirLink('ninguem.mesmo@exemplo.com');
+    expect(semConta.body).toEqual(comConta.body);
+    await codigoDoEmail(conta.email);
+    expect(caixa.caixaDeTeste.find((m) => m.para === 'ninguem.mesmo@exemplo.com')).toBeFalsy();
+  });
+
+  it('o link só vale uma vez', async () => {
+    const conta = await contaNova();
+    await pedirLink(conta.email);
+    const codigo = await codigoDoEmail(conta.email);
+    expect((await request(app).post('/api/auth/redefinir-senha').send({ codigo, senha: 'nova12345' })).status).toBe(200);
+    const deNovo = await request(app).post('/api/auth/redefinir-senha').send({ codigo, senha: 'outra12345' });
+    expect(deNovo.status).toBe(400);
+  });
+
+  it('o link vence depois de 1 hora', async () => {
+    const conta = await contaNova();
+    await pedirLink(conta.email);
+    const codigo = await codigoDoEmail(conta.email);
+    await TokenSenha.update({ expiraEm: new Date(Date.now() - 1000) }, { where: { usadoEm: null } });
+    const r = await request(app).post('/api/auth/redefinir-senha').send({ codigo, senha: 'nova12345' });
+    expect(r.status).toBe(400);
+  });
+
+  it('pedir um link novo invalida o anterior', async () => {
+    const conta = await contaNova();
+    await pedirLink(conta.email);
+    const primeiro = await codigoDoEmail(conta.email);
+    caixa.limparCaixa();
+    await pedirLink(conta.email);
+    const segundo = await codigoDoEmail(conta.email);
+    expect(segundo).not.toBe(primeiro);
+    expect((await request(app).post('/api/auth/redefinir-senha').send({ codigo: primeiro, senha: 'nova12345' })).status).toBe(400);
+    expect((await request(app).post('/api/auth/redefinir-senha').send({ codigo: segundo, senha: 'nova12345' })).status).toBe(200);
+  });
+
+  it('o banco guarda só o hash do código, nunca o código', async () => {
+    const conta = await contaNova();
+    await pedirLink(conta.email);
+    const codigo = await codigoDoEmail(conta.email);
+    const linhas = await TokenSenha.findAll();
+    expect(linhas.some((t) => t.tokenHash === codigo)).toBe(false);
+    expect(linhas.every((t) => /^[0-9a-f]{64}$/.test(t.tokenHash))).toBe(true);
+  });
+
+  it('desconecta os aparelhos que estavam logados com a senha antiga', async () => {
+    const conta = await contaNova();
+    expect((await conta.agente.get('/api/auth/eu')).status).toBe(200);
+    await pedirLink(conta.email);
+    const codigo = await codigoDoEmail(conta.email);
+    await request(app).post('/api/auth/redefinir-senha').send({ codigo, senha: 'nova12345' });
+    expect((await conta.agente.get('/api/auth/eu')).status).toBe(401);
+  });
+
+  it('a senha nova segue a mesma regra do cadastro, sem gastar o link', async () => {
+    const conta = await contaNova();
+    await pedirLink(conta.email);
+    const codigo = await codigoDoEmail(conta.email);
+    const fraca = await request(app).post('/api/auth/redefinir-senha').send({ codigo, senha: 'somenteletras' });
+    expect(fraca.status).toBe(400);
+    expect(fraca.body.detalhes[0].campo).toBe('senha');
+    expect((await request(app).post('/api/auth/redefinir-senha').send({ codigo, senha: 'boa123456' })).status).toBe(200);
+  });
+
+  it('recusa link inventado', async () => {
+    const r = await request(app).post('/api/auth/redefinir-senha')
+      .send({ codigo: 'x'.repeat(43), senha: 'nova12345' });
+    expect(r.status).toBe(400);
+  });
+
+  it('não manda mais de 3 links por hora para o mesmo e-mail', async () => {
+    const conta = await contaNova();
+    const { freioEsqueciIp } = require('../src/middlewares/protecao');
+    for (let i = 0; i < 4; i += 1) {
+      freioEsqueciIp.zerar(); // o freio por IP não é o que está em teste aqui
+      await pedirLink(conta.email);
+    }
+    await new Promise((ok) => setTimeout(ok, 300));
+    expect(caixa.caixaDeTeste.filter((m) => m.para === conta.email)).toHaveLength(3);
+  });
+
+  it('freia muitos pedidos vindos do mesmo endereço', async () => {
+    for (let i = 0; i < 5; i += 1) {
+      expect((await request(app).post('/api/auth/esqueci-senha').send({ email: `x${i}@exemplo.com` })).status).toBe(200);
+    }
+    const r = await request(app).post('/api/auth/esqueci-senha').send({ email: 'y@exemplo.com' });
+    expect(r.status).toBe(429);
+  });
+});
+
+describe('envio pelo Brevo', () => {
+  const fetchOriginal = global.fetch;
+  beforeEach(() => {
+    process.env.EMAIL_CHAVE_API = 'chave-de-teste';
+    process.env.EMAIL_REMETENTE = 'ong@exemplo.com';
+  });
+  afterEach(() => {
+    delete process.env.EMAIL_CHAVE_API;
+    delete process.env.EMAIL_REMETENTE;
+    global.fetch = fetchOriginal;
+  });
+
+  it('chama a API do Brevo com a chave no cabeçalho e o remetente configurado', async () => {
+    let chamada;
+    global.fetch = jest.fn(async (url, opcoes) => {
+      chamada = { url, opcoes };
+      return { ok: true, status: 201, text: async () => '' };
+    });
+    const ok = await caixa.enviar({ para: 'a@exemplo.com', assunto: 'Oi', paragrafos: ['Olá'] });
+    expect(ok).toBe(true);
+    expect(chamada.url).toBe('https://api.brevo.com/v3/smtp/email');
+    expect(chamada.opcoes.headers['api-key']).toBe('chave-de-teste');
+    const corpo = JSON.parse(chamada.opcoes.body);
+    expect(corpo.sender.email).toBe('ong@exemplo.com');
+    expect(corpo.to[0].email).toBe('a@exemplo.com');
+    expect(corpo.textContent).toContain('Olá');
+  });
+
+  it('se o Brevo recusar ou cair, não derruba quem pediu o envio', async () => {
+    const erroOriginal = console.error;
+    console.error = () => {};
+    try {
+      global.fetch = jest.fn(async () => ({ ok: false, status: 401, text: async () => 'chave inválida' }));
+      expect(await caixa.enviar({ para: 'a@exemplo.com', assunto: 'Oi' })).toBe(false);
+      global.fetch = jest.fn(async () => { throw new Error('sem rede'); });
+      expect(await caixa.enviar({ para: 'a@exemplo.com', assunto: 'Oi' })).toBe(false);
+    } finally {
+      console.error = erroOriginal;
+    }
+  });
+});

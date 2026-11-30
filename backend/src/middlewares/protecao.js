@@ -83,7 +83,46 @@ function registrarCadastro(req) {
 // Só os testes usam: cada bloco de teste começa com o contador zerado.
 const zerarCadastros = () => cadastros.clear();
 
+// Freio genérico: no máximo `maximo` eventos por chave dentro da janela.
+// espera(k) diz quantos segundos faltam para liberar (0 = liberado).
+function criarFreio({ janelaMs, maximo }) {
+  const registros = new Map();
+  return {
+    espera(k) {
+      const r = registros.get(k);
+      if (!r) return 0;
+      if (Date.now() - r.inicio > janelaMs) { registros.delete(k); return 0; }
+      return r.total >= maximo ? Math.ceil((r.inicio + janelaMs - Date.now()) / 1000) : 0;
+    },
+    registrar(k) {
+      const r = registros.get(k);
+      if (!r || Date.now() - r.inicio > janelaMs) registros.set(k, { inicio: Date.now(), total: 1 });
+      else r.total += 1;
+      if (registros.size > 10000) {
+        const agora = Date.now();
+        for (const [kk, v] of registros) if (agora - v.inicio > janelaMs) registros.delete(kk);
+      }
+    },
+    zerar: () => registros.clear(),
+  };
+}
+
+// Recuperar senha. Sem freio, alguém usaria o formulário para encher de
+// e-mails a caixa de outra pessoa, ou para gastar a cota grátis do Brevo.
+//   - por IP: 5 pedidos a cada 15 minutos;
+//   - por e-mail: 3 links por hora, venha o pedido de onde vier.
+const freioEsqueciIp = criarFreio({ janelaMs: 15 * 60 * 1000, maximo: 5 });
+const freioEsqueciEmail = criarFreio({ janelaMs: 60 * 60 * 1000, maximo: 3 });
+// Links errados testados a partir do mesmo IP. O código tem 256 bits e não dá
+// para adivinhar, mas não há motivo para deixar alguém tentar à vontade.
+const freioRedefinir = criarFreio({ janelaMs: 15 * 60 * 1000, maximo: 10 });
+
+const zerarFreiosDeSenha = () => {
+  freioEsqueciIp.zerar(); freioEsqueciEmail.zerar(); freioRedefinir.zerar();
+};
+
 module.exports = {
   cabecalhos, politicaDaApi, bloqueado, registrarFalha, limparFalhas, MAXIMO,
   cadastroBloqueado, registrarCadastro, zerarCadastros,
+  criarFreio, freioEsqueciIp, freioEsqueciEmail, freioRedefinir, zerarFreiosDeSenha,
 };

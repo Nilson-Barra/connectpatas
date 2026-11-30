@@ -20,6 +20,17 @@ export function Erro({ children }) {
   );
 }
 
+// Aviso de que algo deu certo (senha trocada, link enviado).
+export function Sucesso({ children }) {
+  if (!children) return null;
+  return (
+    <div className="notice ok" role="status">
+      <Icone nome="check" tamanho={18} />
+      <span>{children}</span>
+    </div>
+  );
+}
+
 export function Vazio({ children }) {
   return <p className="empty">{children}</p>;
 }
@@ -156,7 +167,12 @@ export function PainelOng({ children }) {
 export function Protegida({ perfil, children }) {
   const s = useSessao();
   if (s.carregando) return <Carregando />;
-  if (!s.usuario) return <Navigate to="/entrar" replace />;
+  // Guarda para onde a pessoa ia (um link de e-mail, por exemplo) e volta
+  // para lá depois do login.
+  if (!s.usuario) {
+    const destino = `${window.location.pathname}${window.location.search}`;
+    return <Navigate to={`/entrar?voltar=${encodeURIComponent(destino)}`} replace />;
+  }
   if (perfil === 'ong' && !s.daOng) return <SemPermissao />;
   if (perfil === 'responsavel' && !s.responsavel) return <SemPermissao />;
   if (perfil === 'adotante' && !s.adotante) return <SemPermissao />;

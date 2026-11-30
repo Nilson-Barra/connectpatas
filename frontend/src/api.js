@@ -33,6 +33,9 @@ export const api = {
   sair: () => pedir('/auth/logout', { metodo: 'POST' }),
   eu: () => pedir('/auth/eu'),
   cadastrar: (dados) => pedir('/auth/cadastro', { metodo: 'POST', corpo: dados }),
+  esqueciSenha: (email) => pedir('/auth/esqueci-senha', { metodo: 'POST', corpo: { email } }),
+  redefinirSenha: (codigo, senha) =>
+    pedir('/auth/redefinir-senha', { metodo: 'POST', corpo: { codigo, senha } }),
 
   // catálogo público (UC04)
   catalogo: (filtros = {}) => {

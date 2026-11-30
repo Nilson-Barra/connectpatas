@@ -6,6 +6,7 @@ import Catalogo from './paginas/Catalogo';
 import FichaAnimal from './paginas/FichaAnimal';
 import Entrar from './paginas/Entrar';
 import CriarConta from './paginas/CriarConta';
+import { EsqueciSenha, RedefinirSenha } from './paginas/RecuperarSenha';
 import MinhasSolicitacoes from './paginas/MinhasSolicitacoes';
 import DetalheSolicitacao from './paginas/DetalheSolicitacao';
 import Painel from './paginas/Painel';
@@ -72,6 +73,8 @@ export default function App() {
               <Route path="/animais/:id" element={<FichaAnimal />} />
               <Route path="/entrar" element={<Entrar />} />
               <Route path="/criar-conta" element={<CriarConta />} />
+              <Route path="/esqueci-senha" element={<EsqueciSenha />} />
+              <Route path="/redefinir-senha" element={<RedefinirSenha />} />
               {/* UC11 — o assistente atende sem login. */}
               <Route path="/assistente" element={<Assistente />} />
 

@@ -8,11 +8,12 @@ const FotoAnimal = Animal.Foto;
 const { SolicitacaoAdocao, Mensagem } = require('./adocao')(sequelize);
 const { ItemConhecimento, ConversaIa, MensagemIa } = require('./assistente')(sequelize);
 const Sessao = require('./sessao')(sequelize);
+const TokenSenha = require('./tokenSenha')(sequelize);
 
 const db = {
   Usuario, Ong, ResponsavelOng, VoluntarioOng, Adotante,
   Animal, FotoAnimal, SolicitacaoAdocao, Mensagem,
-  ItemConhecimento, ConversaIa, MensagemIa, Sessao,
+  ItemConhecimento, ConversaIa, MensagemIa, Sessao, TokenSenha,
 };
 
 Object.values(db).forEach((model) => {

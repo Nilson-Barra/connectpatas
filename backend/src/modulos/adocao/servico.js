@@ -2,6 +2,7 @@ const repositorio = require('./repositorio');
 const repositorioAnimal = require('../animal/repositorio');
 const { sequelize } = require('../../models');
 const { erro } = require('../../comum/erros');
+const avisos = require('./avisos');
 
 const CAMPOS = ['telefoneContato', 'moradia', 'outrosAnimais', 'disponibilidade', 'observacoes'];
 
@@ -46,7 +47,7 @@ const servico = {
 
     // A solicitação e a mudança de status do animal são um fato só: se uma
     // falhar, a outra não pode valer. Daí a transação.
-    return sequelize.transaction(async (transaction) => {
+    const criada = await sequelize.transaction(async (transaction) => {
       const solicitacao = await repositorio.criar({
         idAnimal,
         idAdotante,
@@ -62,6 +63,11 @@ const servico = {
 
       return repositorio.porId(solicitacao.id, { transaction });
     });
+
+    // O aviso sai depois do commit: e-mail de um pedido que não foi gravado
+    // seria pior que nenhum.
+    await avisos.pedidoNovo(criada);
+    return criada;
   },
 
   // ---- UC06: a equipe da ONG acompanha e decide
@@ -92,7 +98,10 @@ const servico = {
       );
     }
 
-    return sequelize.transaction(async (transaction) => {
+    // Pedidos de outras pessoas encerrados junto com este (o animal foi adotado).
+    const encerradasJunto = [];
+
+    const atualizada = await sequelize.transaction(async (transaction) => {
       await repositorio.atualizar(solicitacao, {
         status: novoStatus,
         etapa: ETAPA[novoStatus],
@@ -109,6 +118,7 @@ const servico = {
         for (const outra of outras) {
           if (outra.id === solicitacao.id) continue;
           await repositorio.atualizar(outra, { status: 'Recusada', etapa: 4 }, { transaction });
+          encerradasJunto.push(outra.id);
         }
       }
 
@@ -123,6 +133,14 @@ const servico = {
 
       return repositorio.porId(solicitacao.id, { transaction });
     });
+
+    // Avisos só depois do commit.
+    avisos.statusNovo(atualizada, { motivo: novoStatus === 'Recusada' ? observacoes : null });
+    for (const id of encerradasJunto) {
+      const outra = await repositorio.porId(id).catch(() => null);
+      if (outra) avisos.statusNovo(outra, { outroAdotou: true });
+    }
+    return atualizada;
   },
 
   // ---- UC08: conversa entre o adotante e a ONG, presa à solicitação
