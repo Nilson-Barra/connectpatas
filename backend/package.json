@@ -2,6 +2,7 @@
   "name": "connectpatas-backend",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "API REST do ConnectPatas — plataforma de gestão de ONGs de proteção animal",
   "main": "src/servidor.js",
   "scripts": {
